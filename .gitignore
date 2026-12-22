@@ -2,3 +2,5 @@ BKP/
 *.log
 misc/
 __pycache__/
+# A server's own settings, secrets included; envars.example.sh is the tracked template (#19).
+envars.sh

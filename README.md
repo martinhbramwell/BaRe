@@ -19,8 +19,9 @@ replication helpers. Lives alongside the bench it operates on at
 - `extractViewsFromMaster.sh`, `ros.sh`, `rSYNC.sh` — replication helpers
 - `trimLog.sh` — bench log trim
 - `utils.sh` — shared shell helpers (sourced)
-- `envars.sh` — environment variable definitions (sourced; stripped default
-  shipped, real file accepted — see #6)
+- `envars.sh` — environment variable definitions (sourced). **Not in git**
+  (#19): each server links its own settings file here (or copies
+  `envars.example.sh`, the tracked template, and fills it in).
 - `WHAT_TO_DO_IF_REPLICATION_STOPS{,.sh,.txt}` — operator runbook for
   replication halts
 
