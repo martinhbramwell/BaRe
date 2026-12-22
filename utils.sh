@@ -26,7 +26,7 @@ if [[ -L ${ENVIRONMENT_VARIABLES} || -f ${ENVIRONMENT_VARIABLES} ]]; then
     exit 1;
   fi;
 else
-  echo -e "${pRED} The required env-var file '${ENVIRONMENT_VARIABLES}' was not found (expected a real file or symlink). Cannot proceed.${pDFLT}";
+  echo -e "${pRED} The required env-var file '${ENVIRONMENT_VARIABLES}' was not found (expected a real file or symlink). Link this server's settings file there, or copy envars.example.sh to it and fill it in. Cannot proceed.${pDFLT}";
   exit 1;
 fi;
 

@@ -90,6 +90,20 @@ class HandleBackup(unittest.TestCase):
         files = os.path.join(self.bench, "sites", SITE, "private", "files")
         self.assertEqual(open(os.path.join(files, "erpnextVersion.txt")).read(), "erpnext 13.41.3\n")
 
+    def test_missing_envars_stops_and_names_the_example(self):
+        os.remove(os.path.join(self.bare, "envars.sh"))
+        r = self.run_backup("c")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("envars.example.sh", r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(self.bkp))
+
+    def test_envars_is_ignored_and_the_example_tracked(self):
+        ignored = subprocess.run(["git", "-C", HERE, "check-ignore", "-q", "envars.sh"])
+        self.assertEqual(ignored.returncode, 0, "envars.sh must be in .gitignore (#19)")
+        tracked = subprocess.run(["git", "-C", HERE, "ls-files", "--error-unmatch", "envars.example.sh"],
+                                 capture_output=True)
+        self.assertEqual(tracked.returncode, 0, "envars.example.sh must be tracked")
+
     def test_no_comment_is_refused(self):
         r = self.run_backup()
         self.assertEqual(r.returncode, 1)

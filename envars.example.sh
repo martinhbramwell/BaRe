@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
-# BaRe default environment variables.
+# BaRe environment variables: the EXAMPLE. BaRe reads envars.sh, which git
+# ignores (#19): BaRe is a public repository and a filled-in envars.sh holds
+# a server's secrets.
 #
-# Minimum surface required by handleRestore.sh and utils.sh. Deployers
-# (ESACP Stage 6 generic mode, ce_sri install scripts, production master
-# deploy) override this file by replacing it or by pointing a symlink at
-# a customer-specific envars.sh. See utils.sh sourcing logic.
+# On each server, master or replica, keep the real settings file outside the
+# repository and link it:   ln -s /path/to/that/servers/envars.sh envars.sh
+# or copy this file to envars.sh and fill it in. See utils.sh's loading.
 #
 # Other BaRe scripts (installApps.sh, ros.sh, rSYNC.sh, trimLog.sh)
 # reference additional variables not declared here — extend as their own
