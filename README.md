@@ -17,7 +17,9 @@ replication helpers. Lives alongside the bench it operates on at
 - `bkup_cron.sh` — cron entrypoint
 - `installApps.sh` — install ERPNext apps after a restore
 - `extractViewsFromMaster.sh`, `ros.sh`, `rSYNC.sh` — replication helpers
-- `trimLog.sh` — bench log trim
+- `trimLog.sh` — thin `BKP` by a retention rule (`trim_backups.py`: newest 5
+  of the last 10 days, then hourly/daily/weekly/monthly/yearly); nothing is
+  deleted until every keeper reads through; `--dry-run` only lists (#18)
 - `utils.sh` — shared shell helpers (sourced)
 - `envars.sh` — environment variable definitions (sourced). **Not in git**
   (#19): each server links its own settings file here (or copies
