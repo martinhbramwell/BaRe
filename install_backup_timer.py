@@ -4,7 +4,11 @@
 Renders systemd/*.in for this BaRe folder and that user. --print only shows them. Otherwise (as root) writes
 them to --dest (default /etc/systemd/system), reloads systemd and enables bare-backup.timer. It replaces
 bkup_cron.sh: same window, and a failure is in the journal and starts bare-backup-alert.service.
-Undo: systemctl disable --now bare-backup.timer; delete the three bare-backup* units; daemon-reload.
+Before: remove any crontab line that still calls bkup_cron.sh (it is gone, so that line would fail
+unseen), and put TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID in /etc/bare/telegram.env (root, 600).
+If Telegram itself fails, only `systemctl --failed` and the journal show the failed backup.
+Undo: systemctl disable --now bare-backup.timer; delete the three bare-backup* units from --dest;
+systemctl daemon-reload; systemctl reset-failed; /etc/bare/telegram.env stays unless removed too.
 """
 import argparse
 import glob
