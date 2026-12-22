@@ -53,4 +53,7 @@ def parse(argv):
     p.add_argument("--keep-recent", type=int, default=5)
     for (period, _), n in zip(PERIODS, (24, 7, 5, 12, -1)):
         p.add_argument(f"--keep-{period}", type=int, default=n)
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    if a.within_days < 0 or a.keep_recent < 0:   # a negative slice would drop the newest archive
+        p.error("--within-days and --keep-recent must be 0 or more")
+    return a

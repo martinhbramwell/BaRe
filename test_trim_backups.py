@@ -60,6 +60,10 @@ class Choose(unittest.TestCase):
         self.assertEqual(tb.noted("2024_a.tgz nightly test\n"), "2024_a.tgz")
         self.assertIsNone(tb.noted("\n"))
 
+    def test_negative_recent_count_is_refused(self):
+        with self.assertRaises(SystemExit):
+            tb.parse(["x", "--keep-recent=-1"])
+
     def test_undated_archive_is_never_dropped(self):
         keep = tb.choose(["2024-something.tgz"], NOW, rule(keep_recent=0))
         self.assertEqual(keep, {"2024-something.tgz": "undated"})
