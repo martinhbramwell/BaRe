@@ -1,0 +1,10 @@
+# Started by bare-backup.service when it fails (BaRe#17). Telegram settings as senh's watchdog keeps them:
+# TELEGRAM_BOT_TOKEN=… TELEGRAM_CHAT_ID=… in /etc/bare/telegram.env (root, 600). Without that file this
+# unit fails too, so `systemctl --failed` still shows the backup failure.
+[Unit]
+Description=BaRe: report a failed backup by Telegram
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/bare/telegram.env
+ExecStart=@BARE_DIR@/backup_alert.sh
