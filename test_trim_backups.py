@@ -102,7 +102,7 @@ class Run(unittest.TestCase):
         bench = tempfile.mkdtemp()
         bare = os.path.join(bench, "BaRe")
         os.makedirs(bare)
-        for f in ("trimLog.sh", "trim_backups.py"):
+        for f in ("trimLog.sh", "trim_backups.py", "trim_rule.py"):
             shutil.copy(os.path.join(HERE, f), bare)
         shutil.copytree(self.bkp, os.path.join(bench, "BKP"))
         with open(os.path.join(bare, "envars.sh"), "w") as f:
