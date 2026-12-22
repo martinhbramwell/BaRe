@@ -14,7 +14,11 @@ replication helpers. Lives alongside the bench it operates on at
   Python)
 - `test_*.py` — run each as `./test_<name>.py`; stub `bench`, no database
 - `handleRestore.sh` — restore a bench from a backup bundle
-- `bkup_cron.sh` — cron entrypoint
+- `install_backup_timer.py <bench user>` — schedules `handleBackup.sh` as a
+  systemd timer (hourly, Mon–Fri 08:00–21:00 Guayaquil time); output in
+  `journalctl -u bare-backup`; a failure sends a Telegram message via
+  `backup_alert.sh` (settings in `/etc/bare/telegram.env`). `--print` only
+  shows the units. Replaces `bkup_cron.sh` (#17)
 - `installApps.sh` — install ERPNext apps after a restore
 - `extractViewsFromMaster.sh`, `ros.sh`, `rSYNC.sh` — replication helpers
 - `trimLog.sh` — thin `BKP` by a retention rule (`trim_backups.py`: newest 5

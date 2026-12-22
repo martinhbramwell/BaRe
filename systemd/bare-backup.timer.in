@@ -1,0 +1,12 @@
+# Every hour on the hour, Monday to Friday 08:00-21:00 Guayaquil time (BaRe#17): the replica copies a mistaken
+# change within a second, so only a backup taken during working hours holds the row as it was before it.
+# No Persistent=: an hour missed while the server was down is not made up later, as with cron.
+[Unit]
+Description=BaRe: hourly backups in working hours
+
+[Timer]
+OnCalendar=Mon..Fri 08..21:00 America/Guayaquil
+Unit=bare-backup.service
+
+[Install]
+WantedBy=timers.target

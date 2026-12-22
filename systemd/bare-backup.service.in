@@ -1,0 +1,11 @@
+# BaRe's scheduled backup (BaRe#17), rendered by install_backup_timer.py. Its output goes to the journal
+# (journalctl -u bare-backup); a failure starts bare-backup-alert.service.
+[Unit]
+Description=BaRe: back up this server's ERPNext site
+OnFailure=bare-backup-alert.service
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@BARE_DIR@
+ExecStart=@BARE_DIR@/handleBackup.sh scheduled
