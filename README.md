@@ -6,7 +6,13 @@ replication helpers. Lives alongside the bench it operates on at
 
 ## Scripts
 
-- `handleBackup.sh` — on-demand / cron-driven bench backup
+- `handleBackup.sh "comment"` — full backup into `BKP/<name>.tgz`, views
+  carried as `private/files/ddlViews.sql` (read by `site_views.py` with the
+  site's own credentials). Checks the archive before writing `BACKUP.txt`
+  and `NotesForBackups.txt`; any failure exits 1. V13 and V16.
+- `site_views.py` — writes the site's view definitions (run with the bench's
+  Python)
+- `test_*.py` — run each as `./test_<name>.py`; stub `bench`, no database
 - `handleRestore.sh` — restore a bench from a backup bundle
 - `bkup_cron.sh` — cron entrypoint
 - `installApps.sh` — install ERPNext apps after a restore

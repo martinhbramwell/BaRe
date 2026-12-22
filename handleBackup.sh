@@ -1,123 +1,104 @@
 #!/usr/bin/env bash
 #
+# handleBackup.sh "Obligatory comment"
+#
+# Full backup of this server's site into ${TARGET_BENCH}/BKP/<name>.tgz, in the
+# layout handleRestore.sh reads: ./<name>-database.sql.gz, -files.tar,
+# -private-files.tar, -site_config_backup.json.
+#
+# The views travel inside the private files, as private/files/ddlViews.sql
+# (the way ce_sri's qikBackup.sh did it), and the ERPNext version as
+# private/files/erpnextVersion.txt.
+#
+# BACKUP.txt and NotesForBackups.txt are written only after the archive has
+# been read back and checked. Any failure exits 1 and leaves both untouched.
+# Runs as the bench user; needs no root and no ~/.my.cnf. V13 and V16.
+# BaRe#13, BaRe#15.
 
-export SCRIPT_DIR="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )";
-export CURR_SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )"   && pwd )
-export SCRIPT_NAME=$( basename ${0#-} );
-export THIS_SCRIPT=$( basename ${BASH_SOURCE} )
+set -eo pipefail
 
-# echo -e "SCRIPT_DIR ${SCRIPT_DIR}";
-# echo -e "CURR_SCRIPT_DIR ${CURR_SCRIPT_DIR}";
-# echo -e "SCRIPT_NAME ${SCRIPT_NAME}";
-# echo -e "THIS_SCRIPT ${THIS_SCRIPT}";
+export CURR_SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" && pwd )
+export SCRIPT_NAME=$( basename "${0#-}" )
 
-source ${CURR_SCRIPT_DIR}/utils.sh;
+fail() {
+  echo -e "${pRED}Backup FAILED: ${1}${pDFLT}" >&2
+  exit 1
+}
 
+write_site_extras() {
+  local site_dir="${1}" files="${1}/private/files"
+  echo -e " - Saving the view definitions to '${files}/ddlViews.sql'"
+  VIEWS_WRITTEN=$("${BENCH_PYTHON}" "${CURR_SCRIPT_DIR}/site_views.py" dump "${site_dir}" "${files}/ddlViews.sql") \
+    || fail "could not read the views"
+  echo -e "   ${VIEWS_WRITTEN} views"
+  local version
+  version=$(bench version | grep '^erpnext ') || fail "'bench version' names no erpnext"
+  echo "${version}" > "${files}/erpnextVersion.txt"
+  echo -e " - ERPNext version: ${version}"
+}
 
-declare TO="${BACKUP_DIR}"
-declare FROM="${TARGET_BENCH}/${BACKUPS_PATH}";
+run_bench_backup() {
+  local work="${1}"
+  echo -e " - bench --site ${TARGET_HOST} backup --with-files --backup-path ${work}"
+  bench --site "${TARGET_HOST}" backup --with-files --backup-path "${work}" > "${work}.log" 2>&1 \
+    || { cat "${work}.log" >&2; fail "bench backup failed"; }
+  local dbs=( "${work}"/*-database.sql.gz )
+  [[ ${#dbs[@]} -eq 1 && -f "${dbs[0]}" ]] || fail "expected one database file in ${work}"
+  BACKUP_FILE_UID=$( basename "${dbs[0]}" -database.sql.gz )
+  local part
+  for part in -files.tar -private-files.tar -site_config_backup.json; do
+    [[ -s "${work}/${BACKUP_FILE_UID}${part}" ]] || fail "bench backup wrote no ${BACKUP_FILE_UID}${part}"
+  done
+}
 
-declare RPRT="backup_report.txt";
-declare DB_NAME="";
+check_archive() {
+  local archive="${1}" uid="${2}" listing views_in_archive
+  listing=$(tar -tzf "${archive}") || fail "the archive does not read back"
+  [[ $(grep -c "^\./${uid}-" <<< "${listing}") -eq 4 ]] || fail "the archive does not hold the 4 backup files"
+  local ddl
+  ddl=$(tar -xOzf "${archive}" "./${uid}-private-files.tar" \
+    | tar -xOf - --wildcards '*/private/files/ddlViews.sql') \
+    || fail "the archive's private files hold no ddlViews.sql"
+  # grep -c exits 1 when it counts zero; zero is a valid count, checked below.
+  views_in_archive=$(grep -c 'CREATE OR REPLACE VIEW' <<< "${ddl}") || views_in_archive=0
+  [[ "${views_in_archive}" -eq "${VIEWS_WRITTEN}" ]] \
+    || fail "the archive holds ${views_in_archive} views, the database ${VIEWS_WRITTEN}"
+  echo -e " - Checked: 4 files, ${views_in_archive} views"
+}
 
-declare PREFIX="./${BACKUPS_PATH}/"
-declare COMMENT="";
+pack() {
+  local work="${1}" uid="${2}" archive="${BACKUP_DIR}/${2}.tgz"
+  echo -e " - Packing ${archive}"
+  ( cd "${work}" && tar -czf "${archive}.partial" ./"${uid}"-* ) || fail "tar failed"
+  check_archive "${archive}.partial" "${uid}"
+  mv "${archive}.partial" "${archive}"
+}
 
-if [[ -z ${1} ]]; then
-  echo -e "Usage:  ${SCRIPT_NAME} \"Obligatory comment in double quotes\"
-";
-  exit;
-else
-  COMMENT="${1}";
-fi;
+record() {
+  local uid="${1}" comment="${2}"
+  echo "${uid}.tgz" > "${BACKUP_DIR}/BACKUP.txt"
+  echo "${uid}.tgz ${comment}" >> "${BACKUP_DIR}/NotesForBackups.txt"
+  echo -e "\n - The 5 most recent backups (${BACKUP_DIR}/NotesForBackups.txt):${pGOLD}"
+  tail -n 5 "${BACKUP_DIR}/NotesForBackups.txt"
+  echo -ne "${pDFLT}"
+}
 
+main() {
+  [[ -n "${TARGET_BENCH}" && -n "${TARGET_HOST}" ]] || fail "envars.sh must set TARGET_BENCH and ERPNEXT_SITE_URL"
+  BENCH_PYTHON="${TARGET_BENCH}/env/bin/python"
+  cd "${TARGET_BENCH}"
+  mkdir -p "${BACKUP_DIR}"
+  echo -e "\n - Backing up \"${1}\" for site ${TARGET_HOST}"
+  write_site_extras "${TARGET_BENCH}/${SITE_PATH}"
+  WORK=$(mktemp -d "${BACKUP_DIR}/.work.XXXXXX")
+  trap 'rm -rf "${WORK}" "${WORK}.log" "${BACKUP_DIR}"/*.tgz.partial' EXIT
+  run_bench_backup "${WORK}"
+  pack "${WORK}" "${BACKUP_FILE_UID}"
+  record "${BACKUP_FILE_UID}" "${1}"
+  echo -e "\n${pGREEN}Backup completed in $(secs_to_human $(( $(date +%s) - start ))): ${BACKUP_DIR}/${BACKUP_FILE_UID}.tgz${pDFLT}\n"
+}
 
-pushd ${TARGET_BENCH} >/dev/null;
-  declare SOURCE_HOST=${TARGET_HOST};
-  declare PRIVATE_FILES="sites/${SOURCE_HOST}/private/files";
-
-  echo -e "\n - Backing up \"${COMMENT}\" for site ${SOURCE_HOST} (in ${BACKUP_DIR}).";
-
-  mkdir -p ${BACKUP_DIR};
-
-  DB_NAME=$(jq -r .db_name sites/${SOURCE_HOST}/${SITE_CONFIG});
-  ERP_VERS=$(bench version | grep erpnext);
-  ERPNEXT_VERSION=${ERP_VERS};
-  echo -e "${ERPNEXT_VERSION}" > ${PRIVATE_FILES}/erpnextVersion.txt;
-  echo -e "   - Backup command is:\n        ==>  bench --site ${SOURCE_HOST} backup --with-files > ${TMP_DIR}/${RPRT};";
-  echo -e "     - Will archive database (${DB_NAME}) and files to ${FROM}";
-  echo -e "     - Will write log result to ${TMP_DIR}/${RPRT}";
-
-
-# echo -e "${pYELLOW}----------------- handleBackup Curtailed --------------------------${pDFLT}";
-# cat ${PRIVATE_FILES}/erpnextVersion.txt;
-# exit;
-
-  echo -e "         started ...";
-  bench --site ${SOURCE_HOST} backup --with-files > ${TMP_DIR}/${RPRT};
-  echo -e "         ... done";
-
-  line=$(grep Config ${TMP_DIR}/${RPRT} | cut -d ' ' -f 4)
-  # echo -e "\nline : ${line}"
-  prefix="./${ERPNEXT_SITE_URL}/private/backups/"
-  suffix="-site_config_backup.json"
-  part=${line#"$prefix"}
-  # echo -e "part : ${part}"
-  BACKUP_FILE_UID=${part%"$suffix"}
-  echo -e "BACKUP_FILE_UID : ${BACKUP_FILE_UID}"
-
-  pushd sites/${SOURCE_HOST} >/dev/null;
-    VIEWS_FILE_NAME="${BACKUP_FILE_UID}-views.ddl"
-    pushd private/backups >/dev/null;
-      echo -e "   - Saving database views constructors as '${VIEWS_FILE_NAME}' to site backups directory.";
-      mysql -AD ${DB_NAME} \
-           --skip-column-names \
-           --batch \
-           -e 'select CONCAT("DROP TABLE IF EXISTS ", TABLE_NAME, "; CREATE OR REPLACE VIEW ", TABLE_NAME, " AS ", VIEW_DEFINITION, "; ") as ddl FROM information_schema.views WHERE table_schema = (SELECT database() FROM dual)' \
-        > ${VIEWS_FILE_NAME};
-    popd >/dev/null;
-  popd >/dev/null;
-
-popd >/dev/null;
-
-
-echo -e "\n - Re-packaging database backup.";
-
-echo -e "   - Comment :: \"${COMMENT}\"";
-echo -e "   - Source : ${FROM}";
-echo -e "   - Dest : ${TO}";
-echo -e "   - Name : ${BACKUP_FILE_UID}";
-
-# tree -L 2 ${TARGET_BENCH};
-
-# echo -e "${pYELLOW}----------------- handleBackup Curtailed --------------------------${pDFLT}";
-# # ls -la;
-# # hostname;
-# pwd;
-# exit;
-
-pushd ${FROM} >/dev/null;
-  echo -e "   - Compression command is:\n        ==>  tar zcvf ${TO}/${BACKUP_FILE_UID}.tgz ./${BACKUP_FILE_UID}*";
-  echo -e "         started ...";
-  tar zcvf ${TO}/${BACKUP_FILE_UID}.tgz ./${BACKUP_FILE_UID}* >/dev/null;
-  rm -f ./${BACKUP_FILE_UID}*;
-  echo -e "         ... done";
-popd >/dev/null;
-
-pushd ${TO} >/dev/null;
-  # pwd;
-  # ls -la
-  echo -e "${BACKUP_FILE_UID}.tgz" > ProdBckup.txt;
-  cp ProdBckup.txt BACKUP.txt;
-  touch NotesForBackups.txt;
-  echo -e "${BACKUP_FILE_UID}.tgz ${COMMENT}" >> NotesForBackups.txt;
-  echo -e "\n - The 5 most recent logged repackaging results in '$(pwd)/${pGOLD}NotesForBackups.txt${pDFLT}' are :${pGOLD}";
-  tail -n 5 NotesForBackups.txt;
-popd >/dev/null;
-
-seconds=$(($(date +'%s') - $start));
-
-
-echo -e "\n\n${pGREEN}Backup process completed! Elapsed time, $(secs_to_human $seconds) seconds
-
-${pDFLT}";
+[[ -n "${1}" ]] || { echo "Usage:  ${SCRIPT_NAME} \"Obligatory comment in double quotes\"" >&2; exit 1; }
+# Sourced at top level, not inside main, so its settings stay global for the EXIT trap.
+source "${CURR_SCRIPT_DIR}/utils.sh"
+main "$@"
