@@ -106,11 +106,12 @@ class Run(unittest.TestCase):
         bench = tempfile.mkdtemp()
         bare = os.path.join(bench, "BaRe")
         os.makedirs(bare)
-        for f in ("trimLog.sh", "trim_backups.py", "trim_rule.py"):
+        for f in ("trimLog.sh", "load_settings.sh", "trim_backups.py", "trim_rule.py"):
             shutil.copy(os.path.join(HERE, f), bare)
         shutil.copytree(self.bkp, os.path.join(bench, "BKP"))
         with open(os.path.join(bare, "envars.sh"), "w") as f:
-            f.write(f'export TARGET_BENCH="{bench}"\n')
+            # The `read` returns 1, as in the V13 servers' settings files (#27).
+            f.write(f'export TARGET_BENCH="{bench}"\nread -r -d "" HOSTS <<EOTH\nx\nEOTH\n')
         r = subprocess.run([os.path.join(bare, "trimLog.sh"), "--dry-run"], capture_output=True, text=True)
         shutil.rmtree(bench)
         self.assertEqual(r.returncode, 0, r.stderr)

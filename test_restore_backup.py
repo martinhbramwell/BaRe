@@ -156,7 +156,7 @@ class Restore(unittest.TestCase):
     def test_wrapper_exits_1_when_the_archive_is_missing(self):
         bare = os.path.join(self.bench, "BaRe")
         os.makedirs(bare)
-        for name in ("handleRestore.sh", "utils.sh", "restore_backup.py", "restore_archive.py", "restore_database.py"):
+        for name in ("handleRestore.sh", "utils.sh", "load_settings.sh", "restore_backup.py", "restore_archive.py", "restore_database.py"):
             os.symlink(os.path.join(HERE, name), os.path.join(bare, name))
         with open(os.path.join(bare, "envars.sh"), "w") as f:
             f.write(f'export ERPNEXT_SITE_URL="{SITE}"\nexport TARGET_BENCH="{self.bench}"\nexport MYPWD=""\n')
