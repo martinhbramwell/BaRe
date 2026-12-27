@@ -25,6 +25,7 @@ replication helpers. Lives alongside the bench it operates on at
   of the last 10 days, then hourly/daily/weekly/monthly/yearly); nothing is
   deleted until every keeper reads through; `--dry-run` only lists (#18)
 - `utils.sh` — shared shell helpers (sourced)
+- `load_settings.sh` — loads `envars.sh` safely into scripts that use `set -e` (sourced; #27)
 - `envars.sh` — environment variable definitions (sourced). **Not in git**
   (#19): each server links its own settings file here (or copies
   `envars.example.sh`, the tracked template, and fills it in).

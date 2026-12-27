@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-source /opt/ce_sri/envars.sh
+source "$(dirname "${BASH_SOURCE[0]}")/load_settings.sh" /opt/ce_sri/envars.sh
 
 BENCH_DIR="${HOME}/${TARGET_BENCH_NAME}"
 SITE="${ERPNEXT_SITE_URL}"
