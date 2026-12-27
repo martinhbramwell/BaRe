@@ -19,6 +19,9 @@ import restore_database as dbs
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE, UID = "erp.new.test", "20261224_120000-erp_old_test"
 DUMP = "CREATE TABLE `a` (\n);\nCREATE TABLE `b` (\n);\n-- Dump completed on 2026-12-24\n"
+# What production's qikBackup.sh writes (no backticks round the view), and an older hand-made list.
+QIK_DDL = "DROP TABLE IF EXISTS v; CREATE OR REPLACE VIEW v AS select `_old`.`a`.`x` from `_old`.`a`; \n"
+QUALIFIED_DDL = QIK_DDL.replace("EXISTS v", "EXISTS _old.v").replace("VIEW v", "VIEW _old.v")
 DDL = "DROP TABLE IF EXISTS `v`; CREATE OR REPLACE VIEW `v` AS select `_old`.`a`.`x` from `_old`.`a`; \n"
 
 
@@ -52,25 +55,29 @@ class Restore(unittest.TestCase):
             f.write("__version__ = '13.41.3'\n")
         self.env = {"TARGET_BENCH": self.bench, "ERPNEXT_SITE_URL": SITE}
 
-    def archive(self, dump=DUMP, version="erpnext 13.40.0", private="./erp.old.test/private/files/", leave_out=None):
+    def archive(self, dump=DUMP, version="erpnext 13.40.0", private="./erp.old.test/private/files/", leave_out=None, ddl=DDL,
+                cut=None):
         parts = {"-database.sql.gz": gzip.compress(dump.encode()),
                  "-files.tar": tar_of({"./erp.old.test/public/files/sub/p.txt": "pub"}),
-                 "-private-files.tar": tar_of({private + "ddlViews.sql": DDL, private + "erpnextVersion.txt": version}),
+                 "-private-files.tar": tar_of({private + "ddlViews.sql": ddl, private + "erpnextVersion.txt": version}),
                  "-site_config_backup.json": json.dumps(
                      {"db_name": "_old", "db_password": "theirs", "host_name": "https://erp.old.test"}).encode()}
+        if cut:
+            parts[cut[0]] = parts[cut[0]][:cut[1]]
         with tarfile.open(os.path.join(self.bkp, "x.tgz"), "w:gz") as tar:
             for part, data in parts.items():
                 if part != leave_out:
                     add(tar, f"./{UID}{part}", data)
 
-    def restore(self, live=False, answer=SITE, archive="x.tgz", running=False, replicating=False, **env):
+    def restore(self, live=False, answer=SITE, archive="x.tgz", running=False, replication="none", **env):
         """Runs a restore with the database and services replaced; returns the calls made on the database."""
         calls = mock.MagicMock()
         calls.check.return_value = (2, ["v"])
         self.commands = []
-        with mock.patch.multiple(dbs, save_current=calls.save, load=calls.load, restore_views=calls.views,
-                                 check=calls.check, replication_running=lambda root: replicating), \
-             mock.patch.object(restore_backup.Site, "erpnext_runs", lambda s: running), \
+        with mock.patch.multiple(dbs, save_current=calls.save, load=calls.load,
+                                 check=calls.check, replication_state=lambda root: replication), \
+             mock.patch.object(dbs.Root, "feed", calls.views), \
+             mock.patch.object(restore_backup.Site, "erpnext_runs", lambda s: running() if callable(running) else running), \
              mock.patch.object(restore_backup, "run", lambda *c, cwd=None: self.commands.append(" ".join(c))), \
              mock.patch.object(restore_backup, "set_password", calls.password), \
              mock.patch("sys.stdin", io.StringIO(answer + "\n")), contextlib.redirect_stdout(io.StringIO()):
@@ -107,13 +114,22 @@ class Restore(unittest.TestCase):
         self.archive()
         self.refused("not confirmed", answer="yes")
         self.refused("ERPNext is running", running=True)
-        self.refused("STOP SLAVE", replicating=True)
+        self.refused("STOP SLAVE", replication="running")
+        self.refused("is a replica", replication="stopped", live=True)
+        self.refused("still runs", live=True, running=True)
         self.archive(version="erpnext 16.50.0")
         self.refused("V16")
         self.archive(dump="CREATE TABLE `a` (\n);\n")
         self.refused("incomplete")
         self.archive(leave_out="-files.tar")
         self.refused("lacks -files.tar")
+        for cut in (("-files.tar", 700), ("-files.tar", 1024), ("-private-files.tar", 1536)):
+            self.archive(cut=cut)
+            self.refused("files (are incomplete|do not read)")
+        for ddl in ("CREATE VIEW v AS select 1;", DDL + "CREATE OR REPLACE VIEW w AS select 1;", "nonsense",
+                    QUALIFIED_DDL.replace("_old.v", "_another.v")):
+            self.archive(ddl=ddl)
+            self.refused("ddlViews.sql")
         self.archive(private="./erp.old.test/private/files/../../../../")
         self.refused("unsafe path")
 
@@ -132,12 +148,38 @@ class Restore(unittest.TestCase):
             with self.assertRaisesRegex(arc.RestoreError, "NOT USABLE NOW.*before-restore-"):
                 self.restore()
 
-    def test_views_are_renamed_to_this_database(self):
+    def test_every_way_of_writing_the_views_is_read_and_renamed(self):
+        for ddl in (DDL, QIK_DDL, QUALIFIED_DDL):
+            self.archive(ddl=ddl)
+            calls = self.restore()
+            sent = calls.views.call_args[0][1][0].decode()
+            self.assertEqual(sent, DDL.replace("_old", "_new"))
+            self.assertEqual(calls.check.call_args[0][3], ["v"])
+
+    def test_more_views_than_listed_is_accepted(self):
         root = mock.MagicMock()
-        dbs.restore_views(root, "_new", DDL, "_old")
-        sent = root.feed.call_args[0][1][0].decode()
-        self.assertIn("from `_new`.`a`", sent)
-        self.assertNotIn("_old", sent)
+        root.sql.side_effect = [[["2"]], [["v", "root@localhost"], ["w", "root@localhost"]], [["1"]], [["1"]]]
+        self.assertEqual(dbs.check(root, "_new", 2, ["v"]), (2, ["v", "w"]))
+
+    def test_failed_migrate_says_where_the_old_database_is(self):
+        self.archive()
+        with mock.patch.object(restore_backup, "make_live", side_effect=arc.RestoreError("migrate")):
+            with self.assertRaisesRegex(arc.RestoreError, "not brought up.*before-restore-"):
+                self.restore(live=True)
+
+    def test_new_password_is_sent_as_input_and_needs_a_user(self):
+        root = mock.MagicMock()
+        root.sql.return_value = [["localhost"]]
+        restore_backup.set_password(root, "u", "s3cret")
+        self.assertNotIn("s3cret", str(root.sql.call_args_list))
+        self.assertIn(b"s3cret", root.feed.call_args[0][1][0])
+        root.sql.return_value = []
+        with self.assertRaisesRegex(arc.RestoreError, "no user"):
+            restore_backup.set_password(root, "u", "s3cret")
+
+    def test_trailing_slash_in_target_bench(self):
+        site = restore_backup.Site(dict(self.env, TARGET_BENCH=self.bench + "/"))
+        self.assertEqual(site.bench, self.bench)
 
     def test_missing_table_view_or_wrong_owner_fails(self):
         for tables, views, words in ((3, [["v", "root@localhost"]], "3 tables"), (2, [], "views expected"),

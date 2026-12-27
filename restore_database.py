@@ -51,12 +51,15 @@ class Root:
             raise RestoreError(f"loading into {database} failed: {message.strip()}")
 
 
-def replication_running(root):
+def replication_state(root):
+    """'none', 'stopped' (this server is a replica, paused) or 'running'."""
     process = subprocess.run(root.command("mysql", "-e", "SHOW SLAVE STATUS\\G"), env=root.env,
                              capture_output=True, text=True)
     if process.returncode:
         raise RestoreError(f"MariaDB: {process.stderr.strip()}")
-    return bool(re.search(r"Slave_(IO|SQL)_Running: (Yes|Connecting)", process.stdout))
+    if re.search(r"Slave_(IO|SQL)_Running: (Yes|Connecting|Preparing)", process.stdout):
+        return "running"
+    return "stopped" if "Slave_IO_Running:" in process.stdout else "none"
 
 
 def save_current(root, database, path):
@@ -79,13 +82,29 @@ def load(root, database, dump_path):
         root.feed(database, iter(lambda: dump.read(1 << 20), b""))
 
 
-def view_names(ddl):
-    return sorted(re.findall(r"CREATE OR REPLACE VIEW `([^`]+)`", ddl))
+NAME = r"(?:`?([^`\s.;]+)`?\.)?`?([^`\s.;]+)`?"      # v, `v`, db.v or `db`.`v`
+VIEW_START = re.compile(rf"DROP TABLE IF EXISTS\s+{NAME}\s*;\s*CREATE OR REPLACE VIEW\s+{NAME}\s+AS\s", re.I)
 
 
-def restore_views(root, database, ddl, old_database):
-    """Re-apply the archive's views; ddlViews.sql names its own database in front of every table."""
-    root.feed(database, [ddl.replace(f"`{old_database}`", f"`{database}`").encode()])
+def read_views(ddl, old_database, database):
+    """ddlViews.sql made ready for this database: (its text, the view names). Refuses what it cannot read.
+
+    handleBackup.sh writes `v`; production's qikBackup.sh writes v; older hand-made lists write db.v.
+    The definitions always name their own database, in backticks, in front of every table.
+    """
+    names = []
+
+    def rewrite(match):
+        dropped_from, dropped, made_in, made = match.groups()
+        if dropped != made or {dropped_from, made_in} - {None, old_database}:
+            raise RestoreError(f"ddlViews.sql: not a view of {old_database}: {match.group(0).strip()}")
+        names.append(made)
+        return f"DROP TABLE IF EXISTS `{made}`; CREATE OR REPLACE VIEW `{made}` AS "
+
+    text = VIEW_START.sub(rewrite, ddl)
+    if len(names) != len(re.findall(r"CREATE\b[^;]*?\bVIEW\b", ddl, re.I)) or (ddl.strip() and not names):
+        raise RestoreError(f"ddlViews.sql holds view statements this script cannot read (it read {len(names)})")
+    return text.replace(f"`{old_database}`", f"`{database}`"), sorted(names)
 
 
 def check(root, database, tables, expected_views):
@@ -96,7 +115,7 @@ def check(root, database, tables, expected_views):
         raise RestoreError(f"the dump creates {tables} tables, the database has {found}")
     views = root.sql(f"SELECT table_name, definer FROM information_schema.views WHERE table_schema='{database}' ORDER BY 1")
     names = sorted(name for name, _ in views)
-    if expected_views is not None and names != expected_views:
+    if set(expected_views or []) - set(names):      # more than expected is fine: the dump brings its own
         raise RestoreError(f"views expected {expected_views}, found {names}")
     for name, definer in views:
         if definer != "root@localhost":

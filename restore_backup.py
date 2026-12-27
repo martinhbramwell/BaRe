@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from datetime import datetime
 
@@ -37,7 +38,7 @@ def run(*command, cwd=None):
 
 class Site:
     def __init__(self, env):
-        self.bench, self.name = env.get("TARGET_BENCH", ""), env.get("ERPNEXT_SITE_URL", "")
+        self.bench, self.name = env.get("TARGET_BENCH", "").rstrip("/"), env.get("ERPNEXT_SITE_URL", "")
         self.dir = os.path.join(self.bench, "sites", self.name)
         self.config_path = os.path.join(self.dir, "site_config.json")
         self.backups = os.path.join(self.bench, "BKP")
@@ -48,7 +49,7 @@ class Site:
         self.database = self.config["db_name"]
 
     def groups(self):
-        bench = os.path.basename(self.bench.rstrip("/"))
+        bench = os.path.basename(self.bench)
         return [f"{bench}-web:", f"{bench}-workers:"]
 
     def erpnext_runs(self):
@@ -77,14 +78,19 @@ def inspect(site, wanted, work):
     path = archive_side.choose(site.backups, wanted)
     say(f"checking {path}")
     parts, uid = archive_side.unpack(path, work)
+    files = [archive_side.check_files(parts[part], kind)
+             for part, kind in (("-files.tar", "public"), ("-private-files.tar", "private"))]
     check_version(site, parts["-private-files.tar"])
     with open(parts["-site_config_backup.json"]) as f:
         archived = json.load(f)
     tables = archive_side.check_dump(parts["-database.sql.gz"])
-    ddl = archive_side.read_private(parts["-private-files.tar"], "ddlViews.sql")
-    say(f"complete: {tables} tables, {len(database_side.view_names(ddl)) if ddl else 'no list of'} views")
+    ddl, views = archive_side.read_private(parts["-private-files.tar"], "ddlViews.sql"), None
+    if ddl is not None:
+        ddl, views = database_side.read_views(ddl, archived["db_name"], site.database)
+    say(f"complete: {tables} tables, {'no list of' if views is None else len(views)} views,"
+        f" {files[0]} public and {files[1]} private files")
     return {"path": path, "parts": parts, "site_alias": uid.split("-", 1)[1], "config": archived,
-            "tables": tables, "ddl": ddl}
+            "tables": tables, "ddl": ddl, "views": views}
 
 
 def confirm(site, found, live):
@@ -109,8 +115,11 @@ def restore_config(site, found, env):
 
 def set_password(root, user, password):
     quoted = password.replace("\\", "\\\\").replace("'", "\\'")
-    for (host,) in root.sql(f"SELECT host FROM mysql.user WHERE user='{user}'"):
-        root.sql(f"ALTER USER '{user}'@'{host}' IDENTIFIED BY '{quoted}'")
+    hosts = root.sql(f"SELECT host FROM mysql.user WHERE user='{user}'")
+    if not hosts:
+        raise RestoreError(f"MariaDB has no user {user} to give the archive's password to")
+    for (host,) in hosts:           # sent as input, not on the command line, where `ps` and sudo's log show it
+        root.feed("mysql", [f"ALTER USER '{user}'@'{host}' IDENTIFIED BY '{quoted}';".encode()])
 
 
 def replace_everything(site, found, root, env):
@@ -119,19 +128,24 @@ def replace_everything(site, found, root, env):
     say(f"the database being replaced is saved: {saved}")
     try:
         database_side.load(root, site.database, found["parts"]["-database.sql.gz"])
-        expected = None
-        if found["ddl"]:
-            database_side.restore_views(root, site.database, found["ddl"], found["config"]["db_name"])
-            expected = database_side.view_names(found["ddl"])
-        tables, views = database_side.check(root, site.database, found["tables"], expected)
+        if found["views"]:
+            root.feed(site.database, [found["ddl"].encode()])
+        tables, views = database_side.check(root, site.database, found["tables"], found["views"])
         say(f"database restored and checked: {tables} tables, {len(views)} views, each view answers")
         for part, kind in (("-files.tar", "public"), ("-private-files.tar", "private")):
             say(f"{kind} files put back: {archive_side.put_files_back(found['parts'][part], kind, site.dir)}")
         password = restore_config(site, found, env)
         if password:
             set_password(root, site.config.get("db_user") or site.database, password)
-    except (RestoreError, OSError) as error:
+    except (RestoreError, OSError, tarfile.TarError) as error:
         raise RestoreError(f"{error}\n   THE SITE IS NOT USABLE NOW. Its old database is in {saved}")
+    return saved
+
+
+def stop_erpnext(site):
+    run("sudo", "supervisorctl", "stop", *site.groups())
+    if site.erpnext_runs():
+        raise RestoreError("ERPNext still runs after supervisorctl stop; the database was not touched")
 
 
 def make_live(site):
@@ -154,16 +168,23 @@ def restore(args, env, work_root=None):
     root = database_side.Root(env.get("MYPWD"))
     with tempfile.TemporaryDirectory(prefix=".restore.", dir=work_root or site.backups) as work:
         found = inspect(site, args.archive, work)
-        if database_side.replication_running(root):
+        replication = database_side.replication_state(root)
+        if replication == "running":
             raise RestoreError("replication is running into this database: STOP SLAVE first")
+        if args.live and replication != "none":
+            raise RestoreError("this server is a replica: ERPNext must stay off here, so --live is refused")
         if not args.live and site.erpnext_runs():
             raise RestoreError("ERPNext is running: stop it first (or use --live for a working site)")
         confirm(site, found, args.live)
         if args.live:
-            run("sudo", "supervisorctl", "stop", *site.groups())
-        replace_everything(site, found, root, env)
+            stop_erpnext(site)
+        saved = replace_everything(site, found, root, env)
         if args.live:
-            make_live(site)
+            try:
+                make_live(site)
+            except RestoreError as error:
+                raise RestoreError(f"{error}\n   The archive is restored, but ERPNext was not brought up."
+                                   f" The old database is in {saved}")
     print("\nRestore completed. " + ("ERPNext is running." if args.live else "ERPNext is still stopped."))
 
 

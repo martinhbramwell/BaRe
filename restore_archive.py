@@ -94,6 +94,26 @@ def read_private(path, name):
     return None
 
 
+def check_files(path, kind):
+    """Read a whole tar of files once. A tar cut between two files reads without an error, so its end is checked too."""
+    count = 0
+    try:
+        with open(path, "rb") as raw:
+            raw.seek(-1024, os.SEEK_END)
+            if raw.read().strip(b"\0"):
+                raise RestoreError(f"the {kind} files are incomplete (their tar has no end mark)")
+        with tarfile.open(path) as tar:
+            for member in tar:
+                if member.isfile() and inside(member.name, kind) is not None:
+                    count += 1
+                    with tar.extractfile(member) as source:
+                        while source.read(1 << 20):
+                            pass
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise RestoreError(f"the {kind} files do not read: {error}")
+    return count
+
+
 def put_files_back(tar_path, kind, site_dir):
     """Write the archive's files over the site's; files added since are kept. Returns the count."""
     target, count = os.path.join(site_dir, kind, "files"), 0
