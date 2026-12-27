@@ -58,7 +58,7 @@ class HandleBackup(unittest.TestCase):
         write_exec(os.path.join(stubs, "bench"), STUB_BENCH.replace("__UID__", UID))
         self.bare = os.path.join(self.tmp, "BaRe")
         os.makedirs(self.bare)
-        for name in ("handleBackup.sh", "utils.sh", "site_views.py"):
+        for name in ("handleBackup.sh", "utils.sh", "load_settings.sh", "site_views.py"):
             shutil.copy(os.path.join(HERE, name), self.bare)
         with open(os.path.join(self.bare, "envars.sh"), "w") as f:
             f.write('export ERPNEXT_SITE_URL="%s"\nexport TARGET_BENCH="%s"\n' % (SITE, self.bench))
@@ -89,6 +89,29 @@ class HandleBackup(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.bkp)), sorted(["BACKUP.txt", "NotesForBackups.txt", UID + ".tgz"]))
         files = os.path.join(self.bench, "sites", SITE, "private", "files")
         self.assertEqual(open(os.path.join(files, "erpnextVersion.txt")).read(), "erpnext 13.41.3\n")
+
+    def add_settings(self, text):
+        with open(os.path.join(self.bare, "envars.sh"), "a") as f:
+            f.write(text)
+
+    def test_v13_settings_file_with_read_heredoc_loads(self):
+        """`read -d ''` returns 1 though it worked; an unset variable is no error either (#27)."""
+        self.add_settings("read -r -d '' HOSTS <<EOTH\n[ {} ]\nEOTH\nexport OTHER=${NEVER_SET}\n")
+        r = self.run_backup("c")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_failures_after_the_settings_still_stop_the_backup(self):
+        self.add_settings("read -r -d '' HOSTS <<EOTH\nx\nEOTH\n")
+        r = self.run_backup("c", STUB_BENCH_FAIL="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.bkp, "BACKUP.txt")))
+
+    def test_settings_file_with_a_syntax_error_stops(self):
+        self.add_settings("if then\n")
+        r = self.run_backup("c")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot be loaded", r.stderr)
+        self.assertFalse(os.path.exists(self.bkp))
 
     def test_missing_envars_stops_and_names_the_example(self):
         os.remove(os.path.join(self.bare, "envars.sh"))

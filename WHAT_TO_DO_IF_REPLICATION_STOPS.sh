@@ -30,6 +30,8 @@ qmaria -e "FLUSH LOGS;";
 
 # 5) Restore backup onto slave ::
 cd /home/adm/frappe-bench-IRIBLU/BaRe; # bare
+# Run this line ALONE: it asks for the site's name before it replaces anything.
+# Go on to step 6 only after it says "Restore completed".
 ./handleRestore.sh
 
 # 6) Get Master Status ::
